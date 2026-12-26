@@ -310,7 +310,7 @@ function patchConnection(model: AcpModelLike, state: GuardState): void {
  * latest `usage_update.used` for its finish (acp-usage.ts withContextUsed).
  * Updates of another session (a subagent's) are not this prompt's context.
  */
-export function noteAcpSessionUpdate(model: unknown, params: { sessionId?: unknown; update?: unknown } | null | undefined): void {
+export function noteAcpSessionUpdate(model: unknown, params: { sessionId?: unknown; update?: unknown } | null | undefined): number | undefined {
     const inflight = stateOf(model)?.inflight;
     if (!inflight || inflight.settled) return;
     if (typeof params?.sessionId === 'string' && inflight.sessionId && params.sessionId !== inflight.sessionId) return;
@@ -318,6 +318,8 @@ export function noteAcpSessionUpdate(model: unknown, params: { sessionId?: unkno
     if (!inflight.usageSlot) return;
     const used = acpContextUsed(params?.update);
     if (used !== undefined) inflight.usageSlot.contextUsed = used;
+    // Only a matching prompt can drive the live gauge. Keep the finish fallback above.
+    if (inflight.sessionId && params?.sessionId === inflight.sessionId) return used;
 }
 
 /**

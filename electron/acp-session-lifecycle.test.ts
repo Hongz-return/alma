@@ -41,7 +41,7 @@ vi.mock('./acp-thread-env', async importOriginal => {
 vi.mock('./tool-approval', () => ({ requestToolApproval: vi.fn() }));
 vi.mock('./user-question', () => ({ cancelPendingQuestionsForThread: vi.fn(), requestUserQuestion: vi.fn() }));
 vi.mock('./tools/toolHooks', () => ({ toolHooksContext: { getContext: () => hooks.ctx } }));
-vi.mock('./contextLimits', () => ({ recordReportedContextWindow: vi.fn(), getReportedContextWindow: vi.fn(), IMPLAUSIBLE_WINDOW: 0 }));
+vi.mock('./contextLimits', () => ({ recordReportedContextWindow: vi.fn(), getReportedContextWindow: vi.fn(), IMPLAUSIBLE_WINDOW: 100_000_000 }));
 
 interface Deferred {
     promise: Promise<unknown>;
@@ -124,6 +124,32 @@ afterEach(async () => {
     await acpSessionManager.cleanupAllSessions();
     disposeAcpProvider.mockClear();
     vi.useRealTimers();
+});
+
+it('updates the live gauge across agent compaction only for the active session', async () => {
+    const provider = await acpSessionManager.getOrCreateSession('live', 'codex', config());
+    const client = { sessionUpdate: vi.fn(), setSessionUpdateHandler: vi.fn() };
+    const model = Object.assign(provider.languageModel(), { client });
+    const report = vi.fn();
+    acpSessionManager.onContextUsage = report;
+    try {
+        expect(acpSessionManager.setupSessionUpdateHandler('live', 'codex')).toBe(true);
+        await (model as unknown as { doStream: (o: object) => Promise<unknown> }).doStream({});
+        const update = (sessionId: string, used: number) =>
+            client.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used, size: 258_400 } });
+        update('sess-1', 244_368);
+        update('child', 12_000);
+        update('sess-1', 94_125);
+        prompts[0].resolve({ stopReason: 'end_turn' });
+        await flush();
+        update('sess-1', 50_000);
+        expect(report.mock.calls).toEqual([
+            ['live', 244_368, 258_400],
+            ['live', 94_125, 258_400],
+        ]);
+    } finally {
+        acpSessionManager.onContextUsage = undefined;
+    }
 });
 
 describe('idle reaping', () => {

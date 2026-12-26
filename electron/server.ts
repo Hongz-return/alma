@@ -5274,6 +5274,10 @@ export class APIServer {
      * This is needed for ACP providers where tool execution happens internally.
      */
     private setupACPToolCallUpdateHandler(): void {
+        acpSessionManager.onContextUsage = (threadId, totalTokens, contextWindow) => {
+            const usagePercent = Math.round((totalTokens / contextWindow) * 1000) / 10;
+            this.broadcastThreadSync('context_usage_update', { threadId, totalTokens, contextWindow, usagePercent });
+        };
         acpSessionManager.setToolExecutionResultCallback((result: ACPToolExecutionResult) => {
             this.handleACPToolExecutionResult(result);
         });

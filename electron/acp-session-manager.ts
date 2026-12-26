@@ -472,6 +472,7 @@ class ACPSessionManager {
     // Callback for tool_call_update session updates
     private toolExecutionResultCallback: ACPToolExecutionResultCallback | null = null;
     // Callback for the agent's own compaction status (shown with Alma's indicator)
+    onContextUsage?: (threadId: string, totalTokens: number, contextWindow: number) => void;
     private compactionStatusCallback: ACPCompactionStatusCallback | null = null;
     private reapTimer: ReturnType<typeof setInterval> | null = null;
     private settingsSource: (() => unknown) | null = null;
@@ -638,10 +639,20 @@ class ACPSessionManager {
                             recordReportedContextWindow(acpContextWindowKey(providerId, session.currentModelId), reportedWindow);
                         }
                         // The context the agent holds now, for the turn's usage (acp-turn-guard.ts).
-                        noteAcpSessionUpdate(internalModel, params);
+                        const liveUsed = noteAcpSessionUpdate(internalModel, params);
                         // …and for compacting at the window the user set (acp-compact-guard.ts).
                         const used = acpUsedOf(params?.update);
                         if (used !== undefined) session.contextUsed = used;
+                        // An agent can compact several times within one prompt. Publish its latest
+                        // measurement even when it falls, never a child or replaced session's.
+                        if (
+                            liveUsed !== undefined &&
+                            reportedWindow !== null &&
+                            session.threadId === session.almaThreadId &&
+                            this.sessions.get(sessionKey) === session
+                        ) {
+                            this.onContextUsage?.(session.threadId, liveUsed, acpCompactWindowFor(session.config) ?? reportedWindow);
+                        }
                     } catch {
                         /* capture must never break the notification flow */
                     }
