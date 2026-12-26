@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"sync"
 	"time"
 
@@ -371,6 +372,7 @@ func (h *Host) session(threadID, providerID string, c nodebridge.TurnACPConfig, 
 	h.mu.Unlock()
 	m := h.mgr.Wire(s, acpsession.UpdateHooks{
 		OnCompaction:         h.onCompaction,
+		OnContextUsage:       h.onContextUsage,
 		OnToolResult:         h.onToolResult,
 		RequestApproval:      h.requestApproval,
 		RequestUserQuestion:  h.requestQuestion,
@@ -464,6 +466,21 @@ func (h *Host) broadcast(typ string, data any) {
 	if err := h.d.Threads.Broadcast(ctx, typ, data, nil); err != nil {
 		h.d.Log("[ACP] broadcast %s: %v", typ, err)
 	}
+}
+
+// onContextUsage publishes the active prompt's latest measured context usage
+// so the gauge updates during long agent turns and drops after compaction.
+func (h *Host) onContextUsage(threadID string, totalTokens, contextWindow int) {
+	if threadID == "" || contextWindow <= 0 {
+		return
+	}
+	usagePercent := math.Round(float64(totalTokens)/float64(contextWindow)*1000) / 10
+	h.broadcast("context_usage_update", jsjson.Obj(
+		"threadId", threadID,
+		"totalTokens", totalTokens,
+		"contextWindow", contextWindow,
+		"usagePercent", usagePercent,
+	))
 }
 
 // onCompaction is the agent's own context compaction, shown as Alma's.

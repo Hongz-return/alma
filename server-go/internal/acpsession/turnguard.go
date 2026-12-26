@@ -115,6 +115,23 @@ func (g *TurnGuard) HasInflight() bool {
 	return g.inflight != nil && !g.inflight.settled
 }
 
+// LiveContextUsed returns usage_update.used only when it belongs to the
+// active in-flight prompt's session (never a child session or a settled turn).
+func (g *TurnGuard) LiveContextUsed(sessionID string, update map[string]any) (int, bool) {
+	if g == nil || sessionID == "" {
+		return 0, false
+	}
+	g.mu.Lock()
+	in := g.inflight
+	active := in != nil && !in.settled && in.sessionID != "" && sessionID == in.sessionID
+	g.mu.Unlock()
+	if !active {
+		return 0, false
+	}
+	used, ok := UsedOf(update)
+	return used, ok && used > 0
+}
+
 func safe(f func()) {
 	if f == nil {
 		return
