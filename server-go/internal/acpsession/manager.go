@@ -118,6 +118,15 @@ type Session struct {
 	// ctxUsed is the agent's last usage_update.used (g_compactguard.go).
 	ctxUsed   int
 	ctxUsedOK bool
+	// liveCtxUsed is the latest matching main-session usage_update.used (never a child's).
+	liveCtxUsed int
+}
+
+// LiveContextUsed returns the latest matching main-session usage_update.used.
+func (s *Session) LiveContextUsed() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.liveCtxUsed
 }
 
 // CurrentModelID is Alma's id of the model the session runs.

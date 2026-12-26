@@ -19002,10 +19002,21 @@ Write it in the same language as the user's message (or the agent's reply if the
                     // (meaning it was generated with the post-compact context)
                     if (lastCompactionIndex === -1 || i > lastCompactionIndex || msg.id === liveTurnMessageId) {
                         usageMessageId = msg.id;
-                        totalTokens = computeTotalContextTokens(usage.inputTokens, usage.outputTokens ?? 0, usage.cachedInputTokens ?? 0);
+                        totalTokens =
+                            typeof usage.contextTokens === 'number' && usage.contextTokens > 0
+                                ? usage.contextTokens
+                                : computeTotalContextTokens(usage.inputTokens, usage.outputTokens ?? 0, usage.cachedInputTokens ?? 0);
                     }
                     break;
                 }
+            }
+
+            const acpLive = acpSessionManager.getLiveContextUsage(threadId, parsed.providerId, parsed.modelId);
+            if (acpLive?.inflight) {
+                totalTokens = acpLive.used;
+                usageMessageId = undefined;
+            } else if (totalTokens === undefined && acpLive) {
+                totalTokens = acpLive.used;
             }
 
             if (totalTokens !== undefined && usageMessageId) {
@@ -21691,6 +21702,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                         const modelId = typeof b.modelId === 'string' ? b.modelId : '';
                         const capabilities = await resolveModelCapabilities(providerId, modelId, { forApiResponse: false, threadId });
                         const contextWindow = effectiveContextWindow(contextLimitKey(providerId, modelId), capabilities.contextWindow);
+                        const acpLive = acpSessionManager.getLiveContextUsage(threadId, providerId, modelId);
                         return res.json({
                             contextWindow,
                             compactWindow: this.acpCompactWindowFor(providerId, modelId, contextWindow, threadId),
@@ -21699,6 +21711,7 @@ Write it in the same language as the user's message (or the agent's reply if the
                             wireRatio: this.wireRatioFor(threadId),
                             hostZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
                             outputReserve: gaugeOutputReserve(capabilities.maxOutputTokens),
+                            ...(acpLive ? { acpContextUsed: acpLive.used, acpContextInflight: acpLive.inflight } : {}),
                         });
                     }
                 }
@@ -30121,11 +30134,10 @@ ${memoryList}`;
                                 if (dbMessages[i].message.role === 'assistant' && usage?.inputTokens) {
                                     // Use accurate API value instead of estimate
                                     // Must include cached tokens to get the true total context size
-                                    const accuratePreviousTokenCount = computeTotalContextTokens(
-                                        usage.inputTokens,
-                                        usage.outputTokens ?? 0,
-                                        usage.cachedInputTokens ?? 0
-                                    );
+                                    const accuratePreviousTokenCount =
+                                        typeof usage.contextTokens === 'number' && usage.contextTokens > 0
+                                            ? usage.contextTokens
+                                            : computeTotalContextTokens(usage.inputTokens, usage.outputTokens ?? 0, usage.cachedInputTokens ?? 0);
                                     compactionResult.originalTokenCount = Math.max(compactionResult.originalTokenCount, accuratePreviousTokenCount);
                                     break;
                                 }
@@ -30155,7 +30167,9 @@ ${memoryList}`;
                                 if (dbMessages[i].message.role === 'assistant' && usage?.inputTokens) {
                                     failedBaseline = Math.max(
                                         failedBaseline,
-                                        computeTotalContextTokens(usage.inputTokens, usage.outputTokens ?? 0, usage.cachedInputTokens ?? 0)
+                                        typeof usage.contextTokens === 'number' && usage.contextTokens > 0
+                                            ? usage.contextTokens
+                                            : computeTotalContextTokens(usage.inputTokens, usage.outputTokens ?? 0, usage.cachedInputTokens ?? 0)
                                     );
                                     break;
                                 }
@@ -31362,6 +31376,7 @@ ${memoryList}`;
             typeof totalUsage?.inputTokenDetails.cacheReadTokens === 'number' ||
             typeof cacheWriteInputTokens === 'number';
 
+        const acpContextTokens = provider?.type === 'acp' ? acpSessionManager.getTurnContextUsed(threadId, providerId) : undefined;
         if (
             hasUsageNumbers ||
             typeof timeToFirstTokenMs === 'number' ||
@@ -31373,6 +31388,7 @@ ${memoryList}`;
                 inputTokens: totalUsage?.inputTokens,
                 outputTokens: totalUsage?.outputTokens,
                 totalTokens: totalUsage?.totalTokens,
+                ...(acpContextTokens && acpContextTokens > 0 ? { contextTokens: acpContextTokens } : {}),
                 reasoningTokens: totalUsage?.outputTokenDetails.reasoningTokens,
                 cachedInputTokens: totalUsage?.inputTokenDetails.cacheReadTokens,
                 cacheWriteInputTokens,
@@ -31728,7 +31744,11 @@ ${memoryList}`;
                 // It's always accurate regardless of whether compaction has happened.
                 let contextTokens: number;
 
-                if (totalUsage?.inputTokens != null) {
+                if (acpContextTokens && acpContextTokens > 0) {
+                    // An ACP turn's outputTokens can sum every request in the turn while
+                    // usage_update.used already measures the agent's current context.
+                    contextTokens = acpContextTokens;
+                } else if (totalUsage?.inputTokens != null) {
                     // Use API value - always accurate for the current generation response
                     contextTokens = computeTotalContextTokens(
                         totalUsage.inputTokens,
@@ -31755,11 +31775,14 @@ ${memoryList}`;
                 // Check if context has overflowed using actual API token usage
                 // This notifies frontend that next request will trigger compaction
                 if (totalUsage?.inputTokens != null && autoCompactSettings?.enabled) {
-                    const usage: TokenUsage = {
-                        inputTokens: totalUsage.inputTokens,
-                        outputTokens: totalUsage.outputTokens ?? 0,
-                        cacheReadTokens: totalUsage.inputTokenDetails.cacheReadTokens ?? 0,
-                    };
+                    const usage: TokenUsage =
+                        acpContextTokens && acpContextTokens > 0
+                            ? { inputTokens: acpContextTokens, outputTokens: 0, cacheReadTokens: 0 }
+                            : {
+                                  inputTokens: totalUsage.inputTokens,
+                                  outputTokens: totalUsage.outputTokens ?? 0,
+                                  cacheReadTokens: totalUsage.inputTokenDetails.cacheReadTokens ?? 0,
+                              };
                     const outputLimit = caps.maxOutputTokens;
 
                     if (isOverflow(usage, contextWindow, outputLimit, true)) {

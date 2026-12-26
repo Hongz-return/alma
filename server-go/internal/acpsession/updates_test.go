@@ -171,9 +171,16 @@ func TestObserveLiveContextUsageGuards(t *testing.T) {
 	r.m.mu.Lock()
 	r.m.sessions[r.s.Key] = r.s
 	r.m.mu.Unlock()
-	// Claude Code mid-stream update without cost is ignored.
+	// Claude Code mid-stream update without cost is ignored for broadcast,
+	// while still recording liveCtxUsed / turnContextUsed.
 	r.s.Config.Command = "claude-code-acp"
 	r.m.observeUpdate(r.s, r.h, jobj(t, `{"sessionId":"s1","update":{"sessionUpdate":"usage_update","used":55000,"size":200000}}`))
+	if got := r.s.LiveContextUsed(); got != 55000 {
+		t.Fatalf("LiveContextUsed = %d, want 55000", got)
+	}
+	if got := r.s.Guard.TurnContextUsed(); got != 55000 {
+		t.Fatalf("TurnContextUsed = %d, want 55000", got)
+	}
 
 	close(released)
 	<-done
@@ -184,6 +191,11 @@ func TestObserveLiveContextUsageGuards(t *testing.T) {
 	}
 	if len(calls) != len(want) || calls[0] != want[0] || calls[1] != want[1] {
 		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+	// A new prompt clears TurnContextUsed.
+	_, _ = r.s.Guard.Prompt(context.Background(), "s1", nil, func() (any, error) { return nil, nil })
+	if got := r.s.Guard.TurnContextUsed(); got != 0 {
+		t.Fatalf("TurnContextUsed after next prompt = %d, want 0", got)
 	}
 }
 

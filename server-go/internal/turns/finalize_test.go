@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -124,6 +125,38 @@ func TestFinalizePostGenLoadedTools(t *testing.T) {
 	post, _ = (&turn{p: &nodebridge.TurnPrepareResponse{Retry: &nodebridge.TurnRetryState{Model: "p:backup"}}}).postGenMetadata(o, resp, sel)
 	if got := string(jsonx.Marshal(post)); !strings.HasSuffix(got, `"turnEndReason":"stop","fallbackModel":"p:backup"}`) {
 		t.Fatalf("backup: %s", got)
+	}
+}
+
+func TestFinalizePostGenACPContextTokens(t *testing.T) {
+	zero := 0.0
+	resp := &nodebridge.TurnFinalizeResponse{PerfOffsetMs: &zero, GenerationRequestedAt: &zero}
+	o := &nodebridge.TurnOutcome{
+		TotalUsage:       json.RawMessage(`{"inputTokens":159870,"outputTokens":68108,"totalTokens":227978,"inputTokenDetails":{"cacheReadTokens":157280},"outputTokenDetails":{"reasoningTokens":7656}}`),
+		ACPContextTokens: 159870,
+	}
+	post, err := (&turn{}).postGenMetadata(o, resp, finalizeObj(t, `{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := mergeMessageMetadata(nil, post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(jsonx.Marshal(merged)); !strings.Contains(got, `"contextTokens":159870`) || !strings.Contains(got, `"outputTokens":68108`) {
+		t.Fatalf("merged usage missing contextTokens or dropped outputTokens: %s", got)
+	}
+	o.ACPContextTokens = 0
+	post, err = (&turn{}).postGenMetadata(o, resp, finalizeObj(t, `{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err = mergeMessageMetadata(nil, post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(jsonx.Marshal(merged)); strings.Contains(got, `"contextTokens"`) {
+		t.Fatalf("non-ACP usage should omit contextTokens: %s", got)
 	}
 }
 

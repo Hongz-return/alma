@@ -813,12 +813,21 @@ func (a *App) fetchContextUsage(threadID, model string) {
 	if cl == nil {
 		return
 	}
+	if a.ctxSeq == nil {
+		a.ctxSeq = map[string]uint64{}
+	}
+	a.ctxSeq[threadID]++
+	seq := a.ctxSeq[threadID]
 	go func() {
 		u, err := cl.ContextUsage(a.ctx, threadID, model)
 		if err != nil {
 			return
 		}
 		a.update(func() {
+			// A newer fetch or live context_usage_update landed while this request was in flight.
+			if a.ctxSeq[threadID] != seq {
+				return
+			}
 			if a.ctxUsage == nil {
 				a.ctxUsage = map[string]*api.ContextUsage{}
 			}

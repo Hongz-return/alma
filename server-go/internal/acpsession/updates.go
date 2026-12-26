@@ -179,6 +179,14 @@ func (m *Manager) Observe(s *Session, model *acp.Model, h UpdateHooks) {
 	})
 }
 
+// IsCurrent reports whether s is still the active session for its key.
+func (m *Manager) IsCurrent(s *Session) bool {
+	if s == nil {
+		return false
+	}
+	return m.isCurrentSession(s)
+}
+
 func (m *Manager) isCurrentSession(s *Session) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -256,13 +264,18 @@ func (m *Manager) observeUpdate(s *Session, h UpdateHooks, n *jsjson.Object) *js
 	}
 	// An agent can compact several times within one prompt. Publish its latest
 	// measurement even when it falls, never a child or replaced session's.
-	if hasWindow && h.OnContextUsage != nil && s.ThreadID == s.AlmaThreadID && m.isCurrentSession(s) {
+	if s.Guard != nil && s.ThreadID == s.AlmaThreadID && m.isCurrentSession(s) {
 		if liveUsed, ok := s.Guard.LiveContextUsed(str(plain["sessionId"]), update); ok {
-			window := reportedWindow
-			if cw, ok := CompactWindowFor(s.Config); ok {
-				window = cw
+			s.mu.Lock()
+			s.liveCtxUsed = liveUsed
+			s.mu.Unlock()
+			if hasWindow && h.OnContextUsage != nil {
+				window := reportedWindow
+				if cw, ok := CompactWindowFor(s.Config); ok {
+					window = cw
+				}
+				h.OnContextUsage(s.ThreadID, liveUsed, window)
 			}
-			h.OnContextUsage(s.ThreadID, liveUsed, window)
 		}
 	}
 	if s.Guard != nil && IsReplyUsageUpdate(update) {

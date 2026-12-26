@@ -145,6 +145,8 @@ export interface ChatMessageUsageMetadata {
     inputTokens?: number;
     outputTokens?: number;
     totalTokens?: number;
+    /** Measured context size reported by an ACP agent (`usage_update.used`), excluding cumulative turn output. */
+    contextTokens?: number;
     reasoningTokens?: number;
     cachedInputTokens?: number; // Cache read tokens (from cache_read_input_tokens)
     cacheWriteInputTokens?: number; // Cache write tokens (from cache_creation_input_tokens)

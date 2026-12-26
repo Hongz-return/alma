@@ -690,7 +690,15 @@ func TestLiveContextUsageUpdatesAcrossCompactionOnlyForActiveSession(t *testing.
 			return jsjson.Obj("stopReason", "end_turn"), nil
 		},
 	}
-	h, _ := newHost(t, a, nil)
+	db, err := store.Open(filepath.Join(t.TempDir(), store.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(`CREATE TABLE chat_messages (id TEXT PRIMARY KEY, thread_id TEXT, metadata TEXT, created_at TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := newHost(t, a, db)
 	hub := &liveUsageHub{}
 	h.d.Threads = hub
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -728,6 +736,21 @@ func TestLiveContextUsageUpdatesAcrossCompactionOnlyForActiveSession(t *testing.
 	}
 	if got := hub.got(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("events:\ngot:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if used, inf, ok := h.LiveContextUsage("live", "codex-acp", "gpt-6.3-astra"); !ok || inf || used != 94125 {
+		t.Fatalf("LiveContextUsage after settle: used=%d inf=%v ok=%v, want 94125 false true", used, inf, ok)
+	}
+	if _, _, ok := h.LiveContextUsage("live", "codex-acp", "other-model"); ok {
+		t.Fatal("LiveContextUsage must ignore mismatched model")
+	}
+	if got := h.TurnContextUsed("live", "codex-acp"); got != 94125 {
+		t.Fatalf("TurnContextUsed = %d, want 94125", got)
+	}
+	if _, err := db.Exec(`INSERT INTO chat_messages VALUES ('ind-1','live','{"isCompactionIndicator":true}','2026-12-27T00:00:00.000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := h.LiveContextUsage("live", "codex-acp", "gpt-6.3-astra"); ok {
+		t.Fatal("LiveContextUsage must drop after a newer compaction indicator")
 	}
 
 	// Configured CompactWindow overrides the agent's reported size.

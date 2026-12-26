@@ -262,6 +262,7 @@ type App struct {
 	as *asService // Appshots (as_service.go)
 
 	ctxUsage map[string]*api.ContextUsage
+	ctxSeq   map[string]uint64
 	ctxKey   string
 
 	incognito bool
@@ -304,6 +305,7 @@ func New() *App {
 		selected:     map[string]bool{},
 		goneThreads:  map[string]bool{},
 		ctxUsage:     map[string]*api.ContextUsage{},
+		ctxSeq:       map[string]uint64{},
 		copiedAt:     map[string]time.Time{},
 		sidebarShown: true,
 		sidebarWidth: 260,

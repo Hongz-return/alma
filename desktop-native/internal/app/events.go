@@ -327,6 +327,10 @@ func (a *App) handleEvent(ev api.Event) {
 			if prev := a.ctxUsage[d.ThreadID]; u.OutputReserve == 0 && prev != nil && prev.ContextWindow == u.ContextWindow {
 				u.OutputReserve = prev.OutputReserve
 			}
+			if a.ctxSeq == nil {
+				a.ctxSeq = map[string]uint64{}
+			}
+			a.ctxSeq[d.ThreadID]++
 			a.ctxUsage[d.ThreadID] = &u
 		}
 

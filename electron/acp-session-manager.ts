@@ -21,7 +21,7 @@ import { withReadableToolError } from './acp-tool-error';
 import { agentTree, backgroundProcesses, formatBackgroundProcesses, killTurnCommands, listProcessesDetailed, turnCommands } from './acp-turn-processes';
 import { installAcpSystemPrompt } from './acp-system-prompt';
 import { acpCompactCommand, acpCompactDue, acpCompactWindowFor, acpCompactWindowOf, acpUsedOf } from './acp-compact-guard';
-import { guardAcpModel, noteAcpSessionUpdate, softCancelAcpPrompt } from './acp-turn-guard';
+import { guardAcpModel, noteAcpSessionUpdate, getAcpTurnContextUsed, softCancelAcpPrompt } from './acp-turn-guard';
 import {
     buildElicitationResponseContent,
     buildPermissionOutcomeMeta,
@@ -248,6 +248,8 @@ interface ACPSession {
     secretsStamp?: string;
     /** The agent's last `usage_update.used`: the context it holds (acp-compact-guard.ts). */
     contextUsed?: number;
+    /** Latest matching `usage_update.used` from this session's own prompt (never a child's). */
+    liveContextUsed?: number;
     /** The thread's latest compaction by Alma when the agent started (useCompactionMark). */
     compactionMark?: string;
 }
@@ -647,11 +649,13 @@ class ACPSessionManager {
                         // measurement even when it falls, never a child or replaced session's.
                         if (
                             liveUsed !== undefined &&
-                            reportedWindow !== null &&
                             session.threadId === session.almaThreadId &&
                             this.sessions.get(sessionKey) === session
                         ) {
-                            this.onContextUsage?.(session.threadId, liveUsed, acpCompactWindowFor(session.config) ?? reportedWindow);
+                            session.liveContextUsed = liveUsed;
+                            if (reportedWindow !== null) {
+                                this.onContextUsage?.(session.threadId, liveUsed, acpCompactWindowFor(session.config) ?? reportedWindow);
+                            }
                         }
                     } catch {
                         /* capture must never break the notification flow */
@@ -1733,6 +1737,34 @@ class ACPSessionManager {
     getSession(threadId: string, providerId: string): ACPSession | undefined {
         const sessionKey = this.getSessionKey(threadId, providerId);
         return this.sessions.get(sessionKey);
+    }
+
+    /**
+     * Latest matching `usage_update.used` for the main thread's active session,
+     * used by GET /context-usage while a turn is running (or when no stored
+     * post-compaction usage exists) instead of falling back to character estimates.
+     */
+    getLiveContextUsage(threadId: string, providerId: string, modelId?: string): { used: number; inflight: boolean } | undefined {
+        const session = this.sessions.get(this.getSessionKey(threadId, providerId));
+        if (!session || session.threadId !== session.almaThreadId) return undefined;
+        if (modelId && session.currentModelId && session.currentModelId !== modelId) return undefined;
+        if (typeof session.liveContextUsed !== 'number' || session.liveContextUsed <= 0) return undefined;
+        if (this.compactionMarkOf) {
+            const currentMark = this.compactionMarkOf(threadId);
+            if (currentMark === undefined || currentMark !== session.compactionMark) return undefined;
+        }
+        return { used: session.liveContextUsed, inflight: session.activePrompts > 0 };
+    }
+
+    /** Latest matching `usage_update.used` recorded during the session's most recent turn. */
+    getTurnContextUsed(threadId: string, providerId: string): number | undefined {
+        const session = this.sessions.get(this.getSessionKey(threadId, providerId));
+        if (!session || session.threadId !== session.almaThreadId) return undefined;
+        try {
+            return getAcpTurnContextUsed(session.provider.languageModel());
+        } catch {
+            return undefined;
+        }
     }
 
     /**
