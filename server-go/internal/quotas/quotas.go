@@ -60,12 +60,14 @@ type Account struct {
 	Icon     string // Magpie's icon id
 	Name     string
 	Account  string
+	Label    string // what the person calls a login besides the agent's own
 	Plan     string
 	Balance  string
 	AsOf     string // the numbers are from then
 	Windows  []Window
 	own      bool   // read here, not told by a gateway
 	profile  string // provider id for an isolated CLI login, independent of its display name
+	dir      string // the agent's folder it was read from
 }
 
 // tells reports a figure: rows of words alone are not worth a line.
@@ -103,6 +105,8 @@ type Service struct {
 	Sources  []Source
 	Profiles func(context.Context) []Source // installed, enabled logins can change without a restart
 	Now      func() time.Time               // a test sets it
+	// Label names the login an agent keeps in dir, "" for the agent's own.
+	Label func(dir string) string
 
 	mu   sync.Mutex
 	kept map[string]*kept
@@ -260,6 +264,9 @@ func (s *Service) Accounts(ctx context.Context, refresh bool) (out []Account, pe
 		if a.own && a.profile == "" && told(all, a) {
 			continue
 		}
+		if a.dir != "" && s.Label != nil {
+			a.Label = s.Label(a.dir)
+		}
 		a = a.at(now)
 		if a.tells() {
 			out = append(out, a)
@@ -338,11 +345,15 @@ func resetTogether(a, b Account) bool {
 // id names an account in the preferences of the app that shows it. It is a
 // hash: the address stays out of that file.
 func (a Account) id() string {
+	who := strings.ToLower(a.Account)
+	if who == "" && a.Label != "" {
+		who = a.dir // the label may be changed
+	}
 	h := fnv.New64a()
 	if a.profile != "" {
 		h.Write([]byte("profile\n" + a.profile))
 	} else {
-		h.Write([]byte(a.Provider + "\n" + a.Name + "\n" + strings.ToLower(a.Account)))
+		h.Write([]byte(a.Provider + "\n" + a.Name + "\n" + who))
 	}
 	return a.Provider + ":" + strconv.FormatUint(h.Sum64(), 36)
 }
@@ -359,6 +370,7 @@ func (a Account) object() *jsonx.Object {
 	set(o, "icon", a.Icon)
 	o.Set("name", a.Name)
 	set(o, "account", a.Account)
+	set(o, "label", a.Label)
 	set(o, "plan", a.Plan)
 	set(o, "balance", a.Balance)
 	set(o, "asOf", a.AsOf)

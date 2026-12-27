@@ -199,8 +199,8 @@ func (a *App) codexQuotaBox(c *ui.Context, p *theme.Palette, prov *api.ProvConfi
 			}
 			found = true
 			ui.Column(c.Key("codex-" + q.ID)).Gap(sgCardListGap).Children(func() {
-				if q.Plan != "" || q.AsOf != "" {
-					title := strings.TrimSuffix(q.Name+" · "+q.Plan, " · ")
+				if q.Label != "" || q.Plan != "" || q.AsOf != "" {
+					title := strings.TrimSuffix(quotaName(&q)+" · "+q.Plan, " · ")
 					if q.AsOf != "" {
 						title += " · " + gwQuotaT("asOf", "as of {{time}}", "time", brOaResetTime(q.AsOf, time.Now()))
 					}

@@ -37,7 +37,11 @@ func TestWindowsProviderQuotas(t *testing.T) {
 			// Also emulate an older server returning default data for an unknown id.
 			fmt.Fprint(w, `{"windows":[{"group":"Gemini","window":"weekly","remaining":60}]}`)
 		case "/api/quotas":
-			fmt.Fprint(w, `{"accounts":[{"id":"codex:one","provider":"codex","name":"Codex","windows":[{"name":"7 days","used":50}]},{"id":"agy:one","provider":"agy","name":"Other provider","windows":[{"name":"5 hours","used":80}]}]}`)
+			fmt.Fprint(w, `{"accounts":[
+				{"id":"codex:one","provider":"codex","name":"Codex","windows":[{"name":"7 days","used":50}]},
+				{"id":"codex:two","provider":"codex","name":"Codex","label":"Work","windows":[{"name":"7 days","used":70}]},
+				{"id":"agy:one","provider":"agy","name":"Other provider","windows":[{"name":"5 hours","used":80}]}
+			]}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -131,6 +135,9 @@ func TestWindowsProviderQuotas(t *testing.T) {
 		t.Fatal("sidebar should stay hidden")
 	}
 	wait(func() bool { return tt.HasText("50% left") })
+	if !tt.HasText("Codex · Work") || !tt.HasText("30% left") {
+		t.Fatalf("missing second Codex login or its limits: %v", tt.Texts())
+	}
 	if !tt.HasText("7-day") || strings.Contains(strings.Join(tt.Texts(), " "), "Other provider") {
 		t.Fatal(tt.Texts())
 	}
