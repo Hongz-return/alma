@@ -225,7 +225,7 @@ func DecideTurnStartCompaction(in *jsonx.Object) (*CompactDecision, error) {
 	}
 	isLiveTurn := func(id string) bool { s, ok := liveTurnMessageID.(string); return ok && s == id }
 
-	var usageIn, usageOut, usageCache float64
+	var usageIn, usageOut, usageCache, usageContext float64
 	haveUsage := false
 	usageUIID := ""
 	lastAssistantIsSummary := false
@@ -256,6 +256,9 @@ func DecideTurnStartCompaction(in *jsonx.Object) (*CompactDecision, error) {
 				if err != nil {
 					return nil, err
 				}
+				if ctxTok, ok := usage.Val("contextTokens").(float64); ok && !math.IsNaN(ctxTok) && !math.IsInf(ctxTok, 0) && ctxTok > 0 {
+					usageContext = ctxTok
+				}
 				usageIn, usageOut, usageCache, haveUsage = in, out, cache, true
 				usageUIID = msg.uiID
 			}
@@ -284,6 +287,9 @@ func DecideTurnStartCompaction(in *jsonx.Object) (*CompactDecision, error) {
 		}
 	case haveUsage:
 		count := computeTotalContextTokens(usageIn, usageOut, usageCache)
+		if usageContext > 0 {
+			count = usageContext
+		}
 		if delta, ok := in.Val("excludedImageTokenDelta").(float64); ok && !math.IsNaN(delta) && !math.IsInf(delta, 0) {
 			count = math.Max(0, count+delta)
 		}

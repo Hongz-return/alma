@@ -153,7 +153,9 @@ export function decideTurnStartCompactionInNode(input: TurnCompactDecideInput): 
         }
     }
     const liveTurnMessageId = lastCompactionIndex >= 0 ? rows[lastCompactionIndex].metadata?.liveTurnMessageId : undefined;
-    let lastAssistantUsage: { inputTokens: number; outputTokens: number; cacheReadTokens: number } | undefined;
+    let lastAssistantUsage:
+        | { inputTokens: number; outputTokens: number; cacheReadTokens: number; contextTokens?: number }
+        | undefined;
     let lastAssistantUsageMessageId: string | undefined;
     let lastAssistantIsSummary = false;
     for (let i = rows.length - 1; i >= 0; i--) {
@@ -169,13 +171,20 @@ export function decideTurnStartCompactionInNode(input: TurnCompactDecideInput): 
             continue;
         }
         if (msg.role === 'assistant') {
-            const usage = msg.metadata?.usage as { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number } | undefined;
+            const usage = msg.metadata?.usage as
+                | { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; contextTokens?: number }
+                | undefined;
             const generatedOnCurrentContext = lastCompactionIndex === -1 || i > lastCompactionIndex || msg.id === liveTurnMessageId;
             if (usage?.inputTokens && generatedOnCurrentContext) {
+                const contextTokens =
+                    typeof usage.contextTokens === 'number' && Number.isFinite(usage.contextTokens) && usage.contextTokens > 0
+                        ? usage.contextTokens
+                        : undefined;
                 lastAssistantUsage = {
                     inputTokens: usage.inputTokens,
                     outputTokens: usage.outputTokens ?? 0,
                     cacheReadTokens: usage.cachedInputTokens ?? 0,
+                    ...(contextTokens !== undefined ? { contextTokens } : {}),
                 };
                 lastAssistantUsageMessageId = msg.uiId;
             }
@@ -206,7 +215,11 @@ export function decideTurnStartCompactionInNode(input: TurnCompactDecideInput): 
     } else if (lastAssistantUsage) {
         // Use actual API token count with threshold check, adjusted for any
         // images removed/restored in "Images in context" since that usage was recorded.
-        const rawCount = computeTotalContextTokens(lastAssistantUsage.inputTokens, lastAssistantUsage.outputTokens, lastAssistantUsage.cacheReadTokens);
+        // Prefer an ACP turn's measured usage_update.used (contextTokens) over
+        // input + output so cumulative multi-request output is not added back.
+        const rawCount =
+            lastAssistantUsage.contextTokens ??
+            computeTotalContextTokens(lastAssistantUsage.inputTokens, lastAssistantUsage.outputTokens, lastAssistantUsage.cacheReadTokens);
         const imageDelta = typeof input.excludedImageTokenDelta === 'number' && Number.isFinite(input.excludedImageTokenDelta) ? input.excludedImageTokenDelta : 0;
         const count = Math.max(0, rawCount + imageDelta);
         // The previous assistant usage is accurate, but it does not include
